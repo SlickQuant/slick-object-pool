@@ -150,11 +150,11 @@ g++ -fsanitize=thread -fno-omit-frame-pointer -g test.cpp -o test
 ==================
 WARNING: ThreadSanitizer: data race (pid=12345)
   Write of size 4 at 0x7b0000000000 by thread T1:
-    #0 ObjectPool<int>::allocate_object() object_pool.h:367
+    #0 object_pool<int>::allocate_object() object_pool.hpp:367
     #1 worker_thread() test.cpp:145
 
   Previous read of size 4 at 0x7b0000000000 by main thread:
-    #0 ObjectPool<int>::free_object() object_pool.h:413
+    #0 object_pool<int>::free_object() object_pool.hpp:413
     #1 main test.cpp:160
 
   Location is heap block of size 4 at 0x7b0000000000

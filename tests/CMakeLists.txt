@@ -12,7 +12,10 @@ if(NOT GTest_FOUND)
     FetchContent_MakeAvailable(googletest)
 endif()
 
-add_executable(slick_object_pool_tests tests.cpp)
+add_executable(slick_object_pool_tests
+    tests.cpp
+    deprecated_header_tests.cpp
+)
 
 # Fix MSB8028 warning: Set unique intermediate directory for MSVC
 if(MSVC)

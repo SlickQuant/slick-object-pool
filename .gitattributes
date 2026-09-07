@@ -1,0 +1,10 @@
+# Keep line endings stable across platforms. Without this, a Windows editor
+# saving CRLF rewrites whole files in the index and buries real changes.
+* text=auto eol=lf
+
+# Binary assets - never touch these.
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.pdf binary

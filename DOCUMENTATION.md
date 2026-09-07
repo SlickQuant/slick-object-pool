@@ -2,7 +2,12 @@
 
 ## Overview
 
-This document provides a comprehensive guide to the documentation in `slick/object_pool.h`.
+This document provides a comprehensive guide to the documentation in `slick/object_pool.hpp`.
+
+`slick/object_pool.h` is a deprecated compatibility shim retained for 0.1.x
+users: it emits a deprecation notice (suppressible with
+`SLICK_OBJECT_POOL_NO_DEPRECATION_WARNING`) and includes the .hpp. It carries no
+implementation and will be removed in a future release.
 
 ## Documentation Style
 
@@ -43,7 +48,7 @@ Includes:
 
 ### Class Documentation
 
-**ObjectPool Template Class**
+**object_pool Template Class**
 
 Comprehensive documentation covering:
 - Purpose and design
@@ -56,7 +61,7 @@ Comprehensive documentation covering:
 
 #### Constructors
 
-1. **ObjectPool(uint32_t size)**
+1. **object_pool(uint32_t size)**
    - Full parameter documentation
    - Exception specifications
    - Preconditions and postconditions
@@ -76,43 +81,87 @@ Comprehensive documentation covering:
 2. **T* allocate()**
    - Comprehensive documentation
    - Behavior under different conditions
+   - Heap fallback when the pool is exhausted
    - Performance characteristics
    - Thread safety guarantees
    - Usage examples
    - Important warnings
 
-3. **void free(T* obj)**
+3. **T* try_allocate()**
+   - Pooled allocation without heap fallback
+   - Returns `nullptr` when the pool is empty
+   - Real-time / latency-critical usage
+
+4. **void free(T* obj)**
    - Dual behavior (pool vs heap)
    - Automatic detection mechanism
    - Performance notes
    - Critical warnings
 
-4. **void reset()**
+5. **bool try_free(T* obj)**
+   - Returns a pooled object without heap cleanup
+   - Reports whether the object was pool-owned
+   - Caller retains ownership of non-pool objects
+
+6. **bool is_pool_member(const T* obj)**
+   - Address-range ownership check
+   - Thread-safe (read-only)
+
+7. **void reset()**
    - Purpose and use cases
    - Thread safety warnings
    - Testing vs production use
 
+8. **uint32_t available()**
+   - Approximate objects currently in the pool, saturated into `[0, size()]`
+   - Explicitly documented as an estimate, not a snapshot: both counters are
+     read unsynchronized, so it is for monitoring and tests rather than for
+     deciding whether an `allocate()` will succeed
+
+9. **uint64_t heap_fallback_count()**
+   - Cumulative count of `allocate()` calls that fell through to `new T()`
+   - The production signal for an undersized pool, or for caches parking more
+     objects than the pool can spare
+   - Monotonic; `reset()` does not clear it. Only written on the fallback path,
+     so the fast path is unaffected
+
+10. **object_pool_cache<T>**
+    - Per-thread freelist that amortizes shared-atomic costs
+    - `allocate()` / `free()` / `flush()` members
+    - `default_capacity(pool)` - the derived default, exposed as a static so it
+      can be queried without constructing a cache
+    - Capacity sizing rule documented on the class (`@section cache_sizing`),
+      with the measured floor and ceiling behind it
+    - Not thread-safe; own one per thread
+
 ### Private Implementation Documentation
 
-#### Internal Methods
+#### The Producer/Consumer Handoff
 
-1. **uint64_t reserve(uint32_t n)**
-   - Lock-free reservation mechanism
-   - Ring buffer wrapping
-   - Exception specification
+There are no private helper methods - the ring operations are short enough to
+live inline in `try_free()` and `try_allocate()`, which keeps the memory
+ordering of each step visible in one place.
 
-2. **operator[](uint64_t index)**
-   - Array access semantics
-   - Both const and non-const versions
+1. **Producer - `try_free()`**
+   - Single `fetch_add` sequence claim on `reserved_` (the only shared
+     operation on the producer side)
+   - `relaxed` store of the object pointer into `free_objects_[s & mask_]`
+   - `release` store of the sequence onto `control_[s & mask_].data_index`,
+     which publishes the payload written above
+   - The slot for a sequence is a pure function of that sequence, so there is
+     no reservation round-trip and no wraparound bookkeeping
 
-3. **void publish(uint64_t index, uint32_t n)**
-   - Synchronization mechanism
-   - Memory ordering notes
-
-4. **std::pair<T*, uint32_t> consume()**
-   - Consumption logic
-   - Lock-free guarantees
-   - Return value meaning
+2. **Consumer - `try_allocate()`**
+   - `relaxed` load of `consumed_`, then an `acquire` load of the slot's
+     `data_index`; the item is available exactly when they are equal
+   - `acquire` load of the payload pointer **before** claiming the slot
+   - Single `compare_exchange_weak` on `consumed_` to claim it
+   - Ordering matters here: while `consumed_` still equals `ci`, no producer
+     can reach sequence `ci + size_` (that would require more completed
+     `free()`s than completed `allocate()`s), so the slot cannot be
+     overwritten, and a successful CAS proves `consumed_` never left `ci`.
+     Reading the payload *after* the claim races the producer that reuses the
+     slot and silently drops the object published at `ci`
 
 #### Member Variables
 
@@ -121,16 +170,22 @@ All member variables are documented with inline comments (`///`):
 - **Configuration:** `size_`, `mask_`
 - **Storage:** `buffer_`, `lower_bound_`, `upper_bound_`, `free_objects_`
 - **Control:** `control_`, `reserved_`, `consumed_`
+- **Diagnostics:** `heap_fallbacks_` - cache-line aligned so that writing it on
+  the fallback path does not invalidate the line holding `size_`/`mask_`, which
+  every operation reads
 
 #### Internal Structures
 
 1. **struct slot**
-   - Purpose and usage
+   - Absolute publication sequence (`data_index`) used to test availability
    - Member documentation
 
-2. **struct reserved_info**
-   - Producer coordination
-   - Field meanings
+2. **Hot counters (64-bit)**
+   - `reserved_` - producer sequence counter (single `fetch_add` on `free()`)
+   - `consumed_` - consumer sequence counter (single `CAS` on allocate)
+   - Each cache-line aligned to a private line to prevent false sharing
+   - The consumer never reads `reserved_`, so the producer's `fetch_add` does
+     not invalidate a line the consumer is spinning on
 
 ## Generating API Documentation
 
@@ -150,7 +205,7 @@ All member variables are documented with inline comments (`///`):
 
 2. **Create Doxyfile:**
    ```bash
-   cd d:\repo\slick-object-pool
+   cd y:\repo\slick-object-pool
    doxygen -g
    ```
 
@@ -158,7 +213,7 @@ All member variables are documented with inline comments (`///`):
    ```
    PROJECT_NAME           = "slick-object-pool"
    PROJECT_BRIEF          = "Lock-free object pool for C++20"
-   PROJECT_VERSION        = "0.1.0"
+   PROJECT_VERSION        = "0.2.0"
    OUTPUT_DIRECTORY       = docs
    INPUT                  = include/slick
    RECURSIVE              = YES
@@ -269,7 +324,7 @@ Full documentation including:
  *
  * @par Example
  * @code
- * slick::ObjectPool<MyStruct> pool(1024);
+ * slick::object_pool<MyStruct> pool(1024);
  * MyStruct* obj = pool.allocate();
  * obj->field = value;
  * pool.free(obj);
